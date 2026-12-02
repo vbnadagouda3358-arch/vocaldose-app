@@ -21,12 +21,15 @@ class VocalDoseCaptureProcessor extends AudioWorkletProcessor {
     const ch = input[0];
     const ratio = sampleRate / this.targetSr;
 
+    if (this.phase < 0) this.phase = 0;
+
     // Resample via linear interpolation into ring buffer
-    while (this.phase < ch.length - 1) {
-      const idx = Math.floor(this.phase);
+    while (this.phase < ch.length) {
+      const idx = Math.max(0, Math.min(ch.length - 1, Math.floor(this.phase)));
+      const nextIdx = Math.min(ch.length - 1, idx + 1);
       const frac = this.phase - idx;
-      const sample = ch[idx] + frac * (ch[idx + 1] - ch[idx]);
-      this.ring[this.ringWrite++] = sample;
+      const sample = ch[idx] + frac * (ch[nextIdx] - ch[idx]);
+      this.ring[this.ringWrite++] = Number.isFinite(sample) ? sample : 0;
       this.phase += ratio;
 
       if (this.ringWrite >= this.frameLen) {

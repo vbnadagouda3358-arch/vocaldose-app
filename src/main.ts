@@ -357,10 +357,14 @@ async function renderMonitorPage(root: HTMLElement): Promise<void> {
           <div id="timeline-strip" class="timeline-strip" aria-label="Color-coded event timeline"></div>
           <div class="legend-row">
             <span><span class="legend-dot" style="background:var(--evt-speech)"></span>Speech</span>
-            <span><span class="legend-dot" style="background:var(--evt-cough)"></span>Cough</span>
-            <span><span class="legend-dot" style="background:var(--evt-throat)"></span>Throat-clear</span>
-            <span><span class="legend-dot" style="background:var(--evt-laughter)"></span>Laughter</span>
-            <span><span class="legend-dot" style="background:var(--evt-clap)"></span>Clap</span>
+            ${
+              classifier.getState() === "loaded"
+                ? `<span><span class="legend-dot" style="background:var(--evt-cough)"></span>Cough</span>
+                   <span><span class="legend-dot" style="background:var(--evt-throat)"></span>Throat-clear</span>
+                   <span><span class="legend-dot" style="background:var(--evt-laughter)"></span>Laughter</span>
+                   <span><span class="legend-dot" style="background:var(--evt-clap)"></span>Clap</span>`
+                : ""
+            }
           </div>
         </div>
       </section>
@@ -557,7 +561,7 @@ function ingestCommittedFrame(fo: FrameOutput): void {
     timelineBlocks.push({
       kind: fo.excludedByEvent ? fo.eventClass : fo.voiced ? "speech" : "unvoiced",
     });
-    if (timelineBlocks.length > 80) timelineBlocks.shift();
+    if (timelineBlocks.length > 150) timelineBlocks.shift();
   }
 
   if (fo.frameIndex % 20 === 0) {

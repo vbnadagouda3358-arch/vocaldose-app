@@ -76,7 +76,8 @@ export interface DoseSummaryStats {
 export function frameEnergyDbfs(frame: Float32Array | number[]): number {
   let sumSq = 0;
   for (let i = 0; i < frame.length; i++) {
-    sumSq += frame[i] * frame[i];
+    const v = frame[i];
+    if (Number.isFinite(v)) sumSq += v * v;
   }
   const rms = Math.sqrt(sumSq / Math.max(1, frame.length) + 1e-12);
   return 20.0 * Math.log10(rms + 1e-12);
