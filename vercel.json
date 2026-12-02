@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "api/coach.ts": {
+      "maxDuration": 15
+    }
+  }
+}
