@@ -1,0 +1,10 @@
+Demo Sample Audio License Note
+==============================
+File: sample_speech.wav
+Source: PTDB-TUG (Pitch Tracking Database from Graz University of Technology),
+        Speaker M04, utterance mic_M04_sa1.wav.
+License: Open Database License (ODbL) v1.0 / Database Contents License (DBCL).
+Citation: G. Pirker, M. Wohlmayr, S. Petrik, and F. Pernkopf,
+          "A Pitch Tracking Corpus with Evaluation on Multipitch Tracking Scenario,"
+          Proc. Interspeech, pp. 1509-1512, 2011.
+URL: https://www.spsc.tugraz.at/databases-and-tools/ptdb-tug-pitch-tracking-database-from-graz-university-of-technology.html
