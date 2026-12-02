@@ -41,8 +41,11 @@ export function computeLogMelFrame(frame: Float32Array, numBands = 40): Float32A
   return bands;
 }
 
+export type ClassifierState = "not-installed" | "loading" | "loaded" | "failed";
+
 export class SoundEventClassifier {
   private model: tf.LayersModel | null = null;
+  private state: ClassifierState = "not-installed";
   private melBuffer: Float32Array[] = [];
   private readonly windowFrames = 48; // ~0.48 s @ 10 ms hop
   private readonly numBands = 40;
@@ -50,12 +53,25 @@ export class SoundEventClassifier {
   private lastConf = 0;
   private enabled = true;
 
+  getState(): ClassifierState {
+    return this.state;
+  }
+
   async load(modelUrl = "/models/sound_event/model.json"): Promise<boolean> {
+    this.state = "loading";
     try {
+      const head = await fetch(modelUrl, { method: "HEAD" });
+      if (!head.ok) {
+        this.model = null;
+        this.state = "not-installed";
+        return false;
+      }
       this.model = await tf.loadLayersModel(modelUrl);
+      this.state = "loaded";
       return true;
     } catch {
       this.model = null;
+      this.state = "failed";
       return false;
     }
   }

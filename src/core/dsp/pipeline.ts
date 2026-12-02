@@ -12,6 +12,8 @@ export interface DspConfig {
   minEnergyDb: number;
   minDurationFrames: number;
   noiseFloorInitDb: number;
+  nearFieldGatingEnabled?: boolean;
+  nearFieldThresholdDb?: number | null;
 }
 
 export const DEFAULT_DSP_CONFIG: DspConfig = {
@@ -26,6 +28,8 @@ export const DEFAULT_DSP_CONFIG: DspConfig = {
   minEnergyDb: -55.0,
   minDurationFrames: 3,
   noiseFloorInitDb: -55.0,
+  nearFieldGatingEnabled: false,
+  nearFieldThresholdDb: null,
 };
 
 export type SoundEventClass =
@@ -173,8 +177,14 @@ export class StreamingVocalDoseProcessor {
       this.excludedCounts[eventClass]++;
     }
 
+    const nearFieldOk =
+      !this.config.nearFieldGatingEnabled ||
+      this.config.nearFieldThresholdDb == null ||
+      energyDb >= this.config.nearFieldThresholdDb;
+
     const rawVoiced =
       !isExcludedEvent &&
+      nearFieldOk &&
       energyDb >= energyThresholdDb &&
       confidence >= this.config.confidenceThreshold &&
       f0Hz >= this.config.fminHz &&

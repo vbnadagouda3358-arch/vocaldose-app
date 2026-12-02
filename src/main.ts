@@ -45,8 +45,26 @@ let themeMode: "light" | "dark" =
 
 let processor = new StreamingVocalDoseProcessor({
   minDurationFrames: settings.minDurationFrames,
+  nearFieldGatingEnabled: settings.nearFieldGatingEnabled,
+  nearFieldThresholdDb: settings.calibratedMinDb !== null ? settings.calibratedMinDb - 3.0 : null,
 });
 const classifier = new SoundEventClassifier();
+
+function buildProcessor(): StreamingVocalDoseProcessor {
+  return new StreamingVocalDoseProcessor({
+    minDurationFrames: settings.minDurationFrames,
+    nearFieldGatingEnabled: settings.nearFieldGatingEnabled,
+    nearFieldThresholdDb: settings.calibratedMinDb !== null ? settings.calibratedMinDb - 3.0 : null,
+  });
+}
+
+function classifierChipText(): string {
+  const st = classifier.getState();
+  if (st === "loaded") return "Classifier: Loaded";
+  if (st === "loading") return "Classifier: Loading...";
+  if (st === "failed") return "Classifier: Failed (DSP-only)";
+  return "Classifier: Not installed (DSP-only)";
+}
 
 let isMonitoring = false;
 let isDemoMode = false;
@@ -235,9 +253,9 @@ async function renderPage(): Promise<void> {
   if (currentPage === "monitor") await renderMonitorPage(root);
   else if (currentPage === "history") await renderHistoryPage(root);
   else if (currentPage === "coach") await renderCoachPage(root);
-  else if (currentPage === "method") renderMethodPage(root);
-  else if (currentPage === "privacy") renderPrivacyPage(root);
-  else if (currentPage === "limitations") renderLimitationsPage(root);
+  else if (currentPage === "method") await renderMethodPage(root, classifier.getState());
+  else if (currentPage === "privacy") renderPrivacyPage(root, classifier.getState());
+  else if (currentPage === "limitations") await renderLimitationsPage(root);
   else if (currentPage === "settings") renderSettingsPage(root);
 }
 
@@ -254,9 +272,9 @@ async function renderMonitorPage(root: HTMLElement): Promise<void> {
       <h2>Know your voice load before it tells you</h2>
       <p class="hero-sub">${
         isMonitoring
-          ? isDemoMode
-            ? "Demo (sample recording) — running real DSP pipeline on a bundled PTDB-TUG speech clip."
-            : "Live monitoring active. Speak naturally; voiced time and pitch are tracked locally."
+          ? "Live monitoring active. Speak naturally; voiced time and pitch are tracked locally."
+          : isDemoMode
+          ? "Demo (sample recording) — all numbers below come from the real DSP pipeline."
           : hasStartedOnce
           ? "Session paused. Press Start to resume or save today's summary."
           : "Press Start and speak, or try Demo Mode without a microphone."
@@ -278,6 +296,9 @@ async function renderMonitorPage(root: HTMLElement): Promise<void> {
         <button id="btn-open-onboarding" type="button" class="btn btn-secondary">3-Step Setup</button>
         <button id="btn-save-today" type="button" class="btn">Save Summary</button>
       </div>
+      <div style="font-size:0.78rem; color:var(--muted);">
+        Demo sample: 3.4 s · Source: PTDB-TUG Speaker M04 (<code>mic_M04_sa1.wav</code>) · Licence: ODbL v1.0 / DBCL
+      </div>
     </section>
 
     <div class="status-chips" aria-label="Pipeline status">
@@ -287,15 +308,13 @@ async function renderMonitorPage(root: HTMLElement): Promise<void> {
       <span id="chip-voiced" class="badge ${isCurrentlyVoiced ? "badge-ok" : "badge-neutral"}">${
     isCurrentlyVoiced ? "Voiced" : "Unvoiced"
   }</span>
-      <span id="chip-excl" class="badge badge-neutral">Event excluded: ${
-    s.excludedEventCounts.cough +
-    s.excludedEventCounts["throat-clear"] +
-    s.excludedEventCounts.laughter +
-    s.excludedEventCounts.clapping
-  }</span>
-      <span id="chip-model" class="badge ${classifier.isLoaded() ? "badge-ok" : "badge-neutral"}">${
-    classifier.isLoaded() ? "Model loaded" : "DSP-only / No TF.js model"
-  }</span>
+      <span id="chip-model" class="badge ${classifier.getState() === "loaded" ? "badge-ok" : "badge-neutral"}">${classifierChipText()}</span>
+      <label class="badge badge-neutral" style="cursor:pointer;">
+        <input id="chk-nearfield-ablation" type="checkbox" ${settings.nearFieldGatingEnabled ? "checked" : ""} ${
+    settings.calibratedMinDb === null ? "disabled" : ""
+  } />
+        Near-field gating (heuristic)${settings.calibratedMinDb === null ? " — calibrate in Setup" : ""}
+      </label>
     </div>
 
     <div class="monitor-top-grid">
@@ -458,6 +477,17 @@ async function renderMonitorPage(root: HTMLElement): Promise<void> {
     if (!file) return;
     const buf = await file.arrayBuffer();
     await processWavArrayBuffer(buf, false, file.name);
+  });
+
+  document.getElementById("chk-nearfield-ablation")?.addEventListener("change", async (e) => {
+    settings.nearFieldGatingEnabled = (e.target as HTMLInputElement).checked;
+    processor = buildProcessor();
+    await saveSettings(settings);
+    showToast(
+      settings.nearFieldGatingEnabled
+        ? "Near-field gating (heuristic) enabled: reduces counting of distant voices; not speaker verification."
+        : "Near-field gating (heuristic) disabled."
+    );
   });
 }
 
@@ -708,14 +738,26 @@ async function renderHistoryPage(root: HTMLElement): Promise<void> {
   const latest = rows[rows.length - 1];
   const flags = latest ? flagUnusualDay(latest, baseline, settings.zScoreThreshold) : [];
 
-  const heatCells = Array.from({ length: 28 }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (27 - i));
+  // Align 28-day heatmap to Monday-Sunday columns
+  const today = new Date();
+  const dayOfWeekMon0 = (today.getDay() + 6) % 7; // Mon=0 .. Sun=6
+  const totalCells = 21 + dayOfWeekMon0 + 1;
+  const startOffset = totalCells - 1;
+  const heatCells = Array.from({ length: totalCells }, (_, i) => {
+    const d = new Date(today);
+    d.setDate(today.getDate() - (startOffset - i));
     const key = d.toISOString().slice(0, 10);
     const match = rows.find((r) => r.date === key);
     const mins = match ? match.dtSec / 60 : 0;
-    const alpha = Math.min(0.9, mins / 60);
-    const bg = match ? `rgba(13, 92, 99, ${0.18 + alpha * 0.75})` : "var(--surface-2)";
+    const bg = !match
+      ? "var(--surface-2)"
+      : mins >= 60
+      ? "rgba(13, 92, 99, 0.92)"
+      : mins >= 30
+      ? "rgba(13, 92, 99, 0.68)"
+      : mins >= 15
+      ? "rgba(13, 92, 99, 0.45)"
+      : "rgba(13, 92, 99, 0.24)";
     return `<div class="heat-cell" style="background:${bg}" title="${key}: ${mins.toFixed(1)} min"><span>${d.getDate()}</span></div>`;
   }).join("");
 
@@ -723,31 +765,53 @@ async function renderHistoryPage(root: HTMLElement): Promise<void> {
     <section class="card">
       <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.75rem; margin-bottom:0.75rem;">
         <div>
-          <h2>History & Personal Baseline</h2>
-          <p style="margin:0; color:var(--muted); font-size:0.88rem;">Rolling baseline (${baseline.daysCount} days): EWMA Dt ${(baseline.ewmaDt / 60).toFixed(1)} min, Pv ${baseline.ewmaPv.toFixed(1)}%</p>
+          <h2>History &amp; Personal Baseline</h2>
+          <p style="margin:0; color:var(--muted); font-size:0.88rem;">${
+            rows.length === 0
+              ? "No saved sessions yet. Run a live session or Demo Mode on Monitor and click Save Summary."
+              : `Rolling baseline (${baseline.daysCount} days): EWMA Dt ${(baseline.ewmaDt / 60).toFixed(1)} min, Pv ${baseline.ewmaPv.toFixed(1)}%`
+          }</p>
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
-          <button id="btn-export-csv" class="btn btn-secondary">Export CSV</button>
-          <button id="btn-export-pdf" class="btn btn-secondary">Weekly PDF</button>
+          <button id="btn-export-csv" class="btn btn-secondary" ${rows.length === 0 ? "disabled" : ""}>Export CSV</button>
+          <button id="btn-export-pdf" class="btn btn-secondary" ${rows.length === 0 ? "disabled" : ""}>Weekly PDF</button>
           <button id="btn-delete-all" class="btn btn-danger">Delete All Data</button>
         </div>
       </div>
       ${flags.length > 0 ? `<div class="badge badge-warn" style="margin-bottom:0.75rem;">${flags.map((f) => f.reason).join(" ")}</div>` : ""}
-      <div class="charts-grid">
-        <div>
-          <div class="stat-label" style="margin-bottom:0.4rem;">Weekly Time Dose vs Baseline</div>
-          <div class="chart-box"><canvas id="chart-weekly"></canvas></div>
-        </div>
-        <div>
-          <div class="stat-label" style="margin-bottom:0.4rem;">Fatigue vs Dose (Self-Reported & Exploratory)</div>
-          <div class="chart-box"><canvas id="chart-fatigue"></canvas></div>
-        </div>
-      </div>
+      ${
+        rows.length === 0
+          ? `<div class="chat-bubble" style="text-align:center; color:var(--muted);">No data yet — charts will appear once you save your first session.</div>`
+          : `<div class="charts-grid">
+              <div>
+                <div class="stat-label" style="margin-bottom:0.4rem;">Weekly Time Dose vs Baseline</div>
+                <div class="chart-box"><canvas id="chart-weekly"></canvas></div>
+              </div>
+              <div>
+                <div class="stat-label" style="margin-bottom:0.4rem;">Fatigue vs Dose (Self-Reported &amp; Exploratory)</div>
+                <div class="chart-box"><canvas id="chart-fatigue"></canvas></div>
+              </div>
+            </div>`
+      }
     </section>
 
     <section class="card">
-      <h3>28-Day Load Heatmap</h3>
-      <div class="heatmap-grid" aria-label="28-day vocal load calendar heatmap">${heatCells}</div>
+      <h3>4-Week Load Heatmap</h3>
+      <div class="heatmap-wrap">
+        <div class="heatmap-weekdays" aria-hidden="true">
+          <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+        </div>
+        <div class="heatmap-grid" aria-label="4-week vocal load calendar heatmap">${heatCells}</div>
+        <div class="heatmap-legend" aria-label="Heatmap intensity legend">
+          <span>Less</span>
+          <span class="heatmap-legend-swatch" style="background:var(--surface-2)" title="0 min"></span>
+          <span class="heatmap-legend-swatch" style="background:rgba(13,92,99,0.24)" title="<15 min"></span>
+          <span class="heatmap-legend-swatch" style="background:rgba(13,92,99,0.45)" title="15-30 min"></span>
+          <span class="heatmap-legend-swatch" style="background:rgba(13,92,99,0.68)" title="30-60 min"></span>
+          <span class="heatmap-legend-swatch" style="background:rgba(13,92,99,0.92)" title="60+ min"></span>
+          <span>More</span>
+        </div>
+      </div>
     </section>
 
     <section class="card">
@@ -765,22 +829,24 @@ async function renderHistoryPage(root: HTMLElement): Promise<void> {
     </section>
   `;
 
-  const wCanvas = document.getElementById("chart-weekly") as HTMLCanvasElement;
-  const fCanvas = document.getElementById("chart-fatigue") as HTMLCanvasElement;
-  weeklyChart?.destroy();
-  fatigueChart?.destroy();
+  if (rows.length > 0) {
+    const wCanvas = document.getElementById("chart-weekly") as HTMLCanvasElement;
+    const fCanvas = document.getElementById("chart-fatigue") as HTMLCanvasElement;
+    weeklyChart?.destroy();
+    fatigueChart?.destroy();
 
-  const last7 = rows.slice(-7);
-  weeklyChart = await createWeeklyHistoryChart(
-    wCanvas,
-    last7.map((r) => r.date.slice(5)),
-    last7.map((r) => Number((r.dtSec / 60).toFixed(1))),
-    baseline.ewmaDt / 60
-  );
-  fatigueChart = await createFatigueScatterChart(
-    fCanvas,
-    rows.filter((r) => r.fatigueRating !== undefined).map((r) => ({ x: Number((r.dtSec / 60).toFixed(1)), y: r.fatigueRating! }))
-  );
+    const last7 = rows.slice(-7);
+    weeklyChart = await createWeeklyHistoryChart(
+      wCanvas,
+      last7.map((r) => r.date.slice(5)),
+      last7.map((r) => Number((r.dtSec / 60).toFixed(1))),
+      baseline.ewmaDt / 60
+    );
+    fatigueChart = await createFatigueScatterChart(
+      fCanvas,
+      rows.filter((r) => r.fatigueRating !== undefined).map((r) => ({ x: Number((r.dtSec / 60).toFixed(1)), y: r.fatigueRating! }))
+    );
+  }
 
   document.getElementById("btn-export-csv")?.addEventListener("click", () => {
     const csv = exportSummariesCsv(rows);
@@ -923,9 +989,23 @@ function renderSettingsPage(root: HTMLElement): void {
           <input id="set-mindur" type="number" min="1" max="20" value="${settings.minDurationFrames}" style="width:100%; padding:0.55rem; margin-top:0.25rem; border-radius:8px; border:1px solid var(--border); background:var(--surface-2); color:var(--text);" />
         </label>
         <label style="display:flex; gap:0.5rem; align-items:center;">
-          <input id="set-ml" type="checkbox" ${settings.mlClassifierEnabled ? "checked" : ""} />
-          Enable On-Device Sound-Event Classifier
+          <input id="set-nearfield" type="checkbox" ${settings.nearFieldGatingEnabled ? "checked" : ""} ${
+    settings.calibratedMinDb === null ? "disabled" : ""
+  } />
+          <span>Near-field gating (heuristic): reduces counting of distant voices; not speaker verification.${
+            settings.calibratedMinDb !== null
+              ? ` (Calibrated range: ${settings.calibratedMinDb.toFixed(1)} to ${settings.calibratedMaxDb?.toFixed(1)} dBFS)`
+              : " (Calibrate 10s speaking level in 3-Step Setup first)"
+          }</span>
         </label>
+        ${
+          classifier.getState() === "loaded"
+            ? `<label style="display:flex; gap:0.5rem; align-items:center;">
+                <input id="set-ml" type="checkbox" ${settings.mlClassifierEnabled ? "checked" : ""} />
+                Enable On-Device Sound-Event Classifier
+              </label>`
+            : ""
+        }
         <label style="display:flex; gap:0.5rem; align-items:center;">
           <input id="set-ai" type="checkbox" ${settings.aiCoachEnabled ? "checked" : ""} />
           Enable AI Voice Coach (off by default)
@@ -944,10 +1024,14 @@ function renderSettingsPage(root: HTMLElement): void {
     settings.limitValue = Number((document.getElementById("set-limit") as HTMLInputElement).value);
     settings.restReminderSec = Number((document.getElementById("set-rest") as HTMLInputElement).value);
     settings.minDurationFrames = Number((document.getElementById("set-mindur") as HTMLInputElement).value);
-    settings.mlClassifierEnabled = (document.getElementById("set-ml") as HTMLInputElement).checked;
+    settings.nearFieldGatingEnabled = (document.getElementById("set-nearfield") as HTMLInputElement)?.checked ?? false;
+    const mlInput = document.getElementById("set-ml") as HTMLInputElement | null;
+    if (mlInput) {
+      settings.mlClassifierEnabled = mlInput.checked;
+      classifier.setEnabled(settings.mlClassifierEnabled);
+    }
     settings.aiCoachEnabled = (document.getElementById("set-ai") as HTMLInputElement).checked;
-    classifier.setEnabled(settings.mlClassifierEnabled);
-    processor = new StreamingVocalDoseProcessor({ minDurationFrames: settings.minDurationFrames });
+    processor = buildProcessor();
     await saveSettings(settings);
     showToast("Settings saved locally.");
   });
@@ -989,13 +1073,17 @@ function openOnboardingModal(step: 1 | 2 | 3): void {
     obRoot.innerHTML = `
       <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Onboarding step 2">
         <div class="modal-card">
-          <span class="badge">Step 2 of 3 · Mic Check</span>
-          <h3 style="margin-top:0.6rem;">Check Room Noise Level</h3>
-          <p>Click Test Mic and stay silent for a few seconds to inspect your room's relative level proxy (uncalibrated).</p>
+          <span class="badge">Step 2 of 3 · Mic Check &amp; 10s Calibration</span>
+          <h3 style="margin-top:0.6rem;">Speak Normally for 10 Seconds</h3>
+          <p style="font-size:0.88rem; color:var(--muted);">Stores only your numeric level range (never audio) for the optional near-field gating heuristic: reduces counting of distant voices; not speaker verification.</p>
           <div class="level-meter-track" style="margin:0.75rem 0;"><div id="ob-lvl-bar" class="level-meter-fill"></div></div>
-          <div id="ob-lvl-txt" style="font-size:0.85rem; color:var(--muted); margin-bottom:0.75rem;">Ready</div>
-          <div style="display:flex; justify-content:space-between; gap:0.5rem;">
-            <button id="ob-test-mic" class="btn btn-secondary">Test Mic</button>
+          <div id="ob-lvl-txt" style="font-size:0.85rem; color:var(--muted); margin-bottom:0.75rem;">${
+            settings.calibratedMinDb !== null
+              ? `Saved range: ${settings.calibratedMinDb.toFixed(1)} to ${settings.calibratedMaxDb?.toFixed(1)} dBFS`
+              : "Ready to calibrate"
+          }</div>
+          <div style="display:flex; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
+            <button id="ob-test-mic" class="btn btn-secondary">Record 10s Level</button>
             <div style="display:flex; gap:0.5rem;">
               <button id="ob-close" class="btn btn-secondary">Close</button>
               <button id="ob-next" class="btn">Next: Set Limit</button>
@@ -1018,17 +1106,40 @@ function openOnboardingModal(step: 1 | 2 | 3): void {
         const analyser = ctx.createAnalyser();
         src.connect(analyser);
         const buf = new Float32Array(400);
-        const tick = () => {
+        const samplesDb: number[] = [];
+        const startMs = Date.now();
+
+        const tick = async () => {
           if (!checkStream) return;
+          const elapsed = (Date.now() - startMs) / 1000;
           analyser.getFloatTimeDomainData(buf);
           const db = frameEnergyDbfs(buf);
+          if (db > -55) samplesDb.push(db);
           const bar = document.getElementById("ob-lvl-bar");
           const txt = document.getElementById("ob-lvl-txt");
           if (bar) bar.style.width = `${Math.max(0, Math.min(100, ((db + 70) / 70) * 100)).toFixed(0)}%`;
-          if (txt) txt.textContent = `Current level: ${db.toFixed(1)} dBFS ${db > -40 ? "(Room is noisy)" : "(Good)"}`;
-          requestAnimationFrame(tick);
+          if (txt) txt.textContent = `Calibrating (${Math.min(10, elapsed).toFixed(0)}/10s): ${db.toFixed(1)} dBFS`;
+
+          if (elapsed >= 10) {
+            checkStream.getTracks().forEach((t) => t.stop());
+            checkStream = null;
+            void ctx.close();
+            if (samplesDb.length > 0) {
+              samplesDb.sort((a, b) => a - b);
+              settings.calibratedMinDb = Number(samplesDb[Math.floor(samplesDb.length * 0.1)].toFixed(1));
+              settings.calibratedMedianDb = Number(samplesDb[Math.floor(samplesDb.length * 0.5)].toFixed(1));
+              settings.calibratedMaxDb = Number(samplesDb[Math.floor(samplesDb.length * 0.9)].toFixed(1));
+              processor = buildProcessor();
+              await saveSettings(settings);
+              if (txt) {
+                txt.textContent = `Saved level range: ${settings.calibratedMinDb} to ${settings.calibratedMaxDb} dBFS (no audio stored).`;
+              }
+            }
+            return;
+          }
+          requestAnimationFrame(() => void tick());
         };
-        tick();
+        void tick();
       } catch {
         const txt = document.getElementById("ob-lvl-txt");
         if (txt) txt.textContent = "Mic unavailable — you can still use Demo Mode or File Mode.";
@@ -1062,7 +1173,7 @@ function openOnboardingModal(step: 1 | 2 | 3): void {
 async function bootstrap(): Promise<void> {
   applyTheme();
   settings = await loadSettings();
-  processor = new StreamingVocalDoseProcessor({ minDurationFrames: settings.minDurationFrames });
+  processor = buildProcessor();
   if ("serviceWorker" in navigator) {
     void navigator.serviceWorker.register("/sw.js").catch(() => {});
   }

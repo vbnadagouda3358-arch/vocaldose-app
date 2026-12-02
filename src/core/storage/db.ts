@@ -14,6 +14,10 @@ export interface UserSettings {
   restReminderSec: number; // continuous voicing alert threshold
   aiCoachEnabled: boolean;
   mlClassifierEnabled: boolean;
+  nearFieldGatingEnabled: boolean;
+  calibratedMinDb: number | null;
+  calibratedMedianDb: number | null;
+  calibratedMaxDb: number | null;
   zScoreThreshold: number;
   minDurationFrames: number;
 }
@@ -24,7 +28,11 @@ export const DEFAULT_SETTINGS: UserSettings = {
   limitValue: 3600, // 60 min — labelled "example, not clinically validated" in UI
   restReminderSec: 120,
   aiCoachEnabled: false, // OFF by default
-  mlClassifierEnabled: true,
+  mlClassifierEnabled: false,
+  nearFieldGatingEnabled: false,
+  calibratedMinDb: null,
+  calibratedMedianDb: null,
+  calibratedMaxDb: null,
   zScoreThreshold: 2.0,
   minDurationFrames: 3,
 };

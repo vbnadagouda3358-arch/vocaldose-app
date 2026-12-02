@@ -1,0 +1,38 @@
+[
+  {
+    "min_duration_filter": false,
+    "event_class": "clapping",
+    "false_voicing_rate": 0.00975,
+    "duration_s": 5.0
+  },
+  {
+    "min_duration_filter": false,
+    "event_class": "coughing",
+    "false_voicing_rate": 0.05655,
+    "duration_s": 5.0
+  },
+  {
+    "min_duration_filter": false,
+    "event_class": "door_wood_knock",
+    "false_voicing_rate": 0.0217,
+    "duration_s": 5.0
+  },
+  {
+    "min_duration_filter": true,
+    "event_class": "clapping",
+    "false_voicing_rate": 0.00545,
+    "duration_s": 5.0
+  },
+  {
+    "min_duration_filter": true,
+    "event_class": "coughing",
+    "false_voicing_rate": 0.0453,
+    "duration_s": 5.0
+  },
+  {
+    "min_duration_filter": true,
+    "event_class": "door_wood_knock",
+    "false_voicing_rate": 0.01845,
+    "duration_s": 5.0
+  }
+]

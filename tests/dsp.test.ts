@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { StreamingVocalDoseProcessor } from "../src/core/dsp/pipeline";
 import { yinFrame } from "../src/core/dsp/yin";
+import { SoundEventClassifier } from "../src/core/ml/classifier";
 
 function syntheticHarmonic(f0: number, sr: number, len: number, amp = 0.25): Float32Array {
   const out = new Float32Array(len);
@@ -56,5 +57,35 @@ describe("core/dsp unit tests (synthetic signals only)", () => {
     const s = proc.getSummary();
     expect(s.voicedFrames).toBe(0);
     expect(s.excludedEventCounts.cough).toBe(5);
+  });
+
+  it("applies near-field gating heuristic only when enabled", () => {
+    const quietTone = syntheticHarmonic(200, 16000, 400, 0.01); // ~ -43 dBFS
+    const loudTone = syntheticHarmonic(200, 16000, 400, 0.25);  // ~ -15 dBFS
+
+    const procOff = new StreamingVocalDoseProcessor({
+      minDurationFrames: 3,
+      nearFieldGatingEnabled: false,
+      nearFieldThresholdDb: -25,
+    });
+    for (let i = 0; i < 5; i++) procOff.processFrame(quietTone);
+    procOff.flush();
+    expect(procOff.getSummary().voicedFrames).toBe(5);
+
+    const procOn = new StreamingVocalDoseProcessor({
+      minDurationFrames: 3,
+      nearFieldGatingEnabled: true,
+      nearFieldThresholdDb: -25,
+    });
+    for (let i = 0; i < 5; i++) procOn.processFrame(quietTone);
+    for (let i = 0; i < 5; i++) procOn.processFrame(loudTone);
+    procOn.flush();
+    expect(procOn.getSummary().voicedFrames).toBe(5);
+  });
+
+  it("reports classifier state honestly as not-installed by default", () => {
+    const clf = new SoundEventClassifier();
+    expect(clf.getState()).toBe("not-installed");
+    expect(clf.isLoaded()).toBe(false);
   });
 });
