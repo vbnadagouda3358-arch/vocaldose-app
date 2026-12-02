@@ -7,7 +7,7 @@ import {
 } from "../src/core/coach/schema";
 
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
-const DEFAULT_GROQ_MODEL = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
+const DEFAULT_GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 const MAX_BODY_BYTES = 8192;
 
 // Simple in-memory per-IP sliding-window rate limiter (10 requests / minute)

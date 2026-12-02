@@ -34,7 +34,7 @@ This outputs `training/metrics.json` (real held-out fold metrics) and exports th
 1. Push `vocaldose-app/` to GitHub or deploy via Vercel CLI (`vercel --prod`).
 2. Set environment variables in Vercel Project Settings (never commit keys):
    - `GROQ_API_KEY`: your Groq API key
-   - `GROQ_MODEL`: e.g. `llama-3.3-70b-versatile`
+   - `GROQ_MODEL`: e.g. `openai/gpt-oss-120b` (current Groq production replacement for `llama-3.3-70b-versatile`)
 3. Static frontend builds to `dist/`; `api/coach.ts` deploys automatically as `/api/coach`.
 
 See `docs/` for architecture diagrams, privacy/threat model, design decisions, and test summary.
